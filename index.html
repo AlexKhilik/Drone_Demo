@@ -1,133 +1,196 @@
-<!DOCTYPE html>
-<html lang="en-us">
-  <head>
-    <meta charset="utf-8">
-    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <title>Unity Web Player | Clumsy Drone</title>
-    <link rel="shortcut icon" href="TemplateData/favicon.ico">
-    <link rel="stylesheet" href="TemplateData/style.css">
-  </head>
-  <body>
-    <div id="unity-container" class="unity-desktop">
-      <canvas id="unity-canvas" width=960 height=600 tabindex="-1"></canvas>
-      <div id="unity-loading-bar">
-        <div id="unity-logo"></div>
-        <div id="unity-progress-bar-empty">
-          <div id="unity-progress-bar-full"></div>
-        </div>
-      </div>
-      <div id="unity-warning"> </div>
-      <div id="unity-footer">
-        <div id="unity-logo-title-footer"></div>
-        <div id="unity-fullscreen-button"></div>
-        <div id="unity-build-title">Clumsy Drone</div>
-      </div>
-    </div>
-    <script>
-      var canvas = document.querySelector("#unity-canvas");
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>Drone 0.2.0</title>
+	<style>
+		body { margin: 0; background: black; color: white; overflow: hidden; user-select: none; }
+		#app-container { position: fixed; inset: 0; background: black; }
+		#safe-area {
+			position: absolute;
+			top: env(safe-area-inset-top, 0px);
+			right: env(safe-area-inset-right, 0px);
+			bottom: env(safe-area-inset-bottom, 0px);
+			left: env(safe-area-inset-left, 0px);
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			overflow: hidden;
+		}
+		#canvas-container { position: relative; flex: none; }
+		#canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+		#defold-progress { position: absolute; bottom: 0; width: 100%; pointer-events: none; }
+		#defold-progress-bar { height: 4px; background: white; transform-origin: left; }
+		#webgl-not-supported { display: none; position: fixed; top: 0; }
+		#site-lock { min-height: 100vh; display: grid; place-items: center; text-align: center;
+			background: #0e1724; font: 600 clamp(18px, 4vw, 32px) system-ui; }
+	</style>
+</head>
+<body>
+	<div id="app-container">
+		<div id="safe-area">
+			<div id="canvas-container">
+				<canvas id="canvas" tabindex="0" width="16" height="9"></canvas>
+			</div>
+		</div>
+		<div id="webgl-not-supported">WebGL is unavailable.</div>
+	</div>
+	<script src="dmloader.js"></script>
+	<script>
+		const host = location.hostname.toLowerCase();
+		const lock = "alexkhilik.github.io";
+		const allowed = lock === "off" || host === lock ||
+			(lock === "on" && ["localhost", "alexkhilik.github.io"].some(
+				domain => host === domain || host.endsWith("." + domain)
+			));
+		// Decide before installing input handlers or starting the engine and SDK.
+		if (!allowed) {
+			const screen = document.createElement("main");
+			screen.id = "site-lock";
+			screen.setAttribute("role", "alert");
+			screen.textContent = "This game is unavailable on this site.";
+			document.body.replaceChildren(screen);
+		} else {
+			startGame();
+		}
 
-      // Shows a temporary message banner/ribbon for a few seconds, or
-      // a permanent error message on top of the canvas if type=='error'.
-      // If type=='warning', a yellow highlight color is used.
-      // Modify or remove this function to customize the visually presented
-      // way that non-critical warnings and error messages are presented to the
-      // user.
-      function unityShowBanner(msg, type) {
-        var warningBanner = document.querySelector("#unity-warning");
-        function updateBannerVisibility() {
-          warningBanner.style.display = warningBanner.children.length ? 'block' : 'none';
-        }
-        var div = document.createElement('div');
-        div.innerHTML = msg;
-        warningBanner.appendChild(div);
-        if (type == 'error') div.style = 'background: red; padding: 10px;';
-        else {
-          if (type == 'warning') div.style = 'background: yellow; padding: 10px;';
-          setTimeout(function() {
-            warningBanner.removeChild(div);
-            updateBannerVisibility();
-          }, 5000);
-        }
-        updateBannerVisibility();
-      }
+		function startGame() {
+			const safeArea = document.getElementById("safe-area");
+			const frame = document.getElementById("canvas-container");
+			// Resume Defold 1.14.1's existing context synchronously within the gesture.
+			const audioEvents = ["keydown", "pointerdown", "pointerup"];
+			function allowAudio(event) {
+				if (!event.isTrusted || (event.type === "pointerdown" && event.pointerType !== "mouse")) return;
+				const context = window._dmJSDeviceShared?.audioCtx;
+				function ready() {
+					window.droneAudioAllowed = true;
+					for (const type of audioEvents) window.removeEventListener(type, allowAudio, true);
+				}
+				if (!context) return; // Still loading. Keep listening for the next gesture.
+				if (context.state === "running") ready();
+				else context.resume().then(ready, () => {}); // Retry on the next gesture.
+			}
+			for (const type of audioEvents) window.addEventListener(type, allowAudio, true);
 
-      var buildUrl = "Build";
-      var loaderUrl = buildUrl + "/Drone.loader.js";
-      var config = {
-        arguments: [],
-        dataUrl: buildUrl + "/Drone.data.unityweb",
-        frameworkUrl: buildUrl + "/Drone.framework.js.unityweb",
-        codeUrl: buildUrl + "/Drone.wasm.unityweb",
-        streamingAssetsUrl: "StreamingAssets",
-        companyName: "Khylyk",
-        productName: "Clumsy Drone",
-        productVersion: "1.0.0",
-        showBanner: unityShowBanner,
-        // errorHandler: function(err, url, line) {
-        //    alert("error " + err + " occurred at line " + line);
-        //    // Return 'true' if you handled this error and don't want Unity
-        //    // to process it further, 'false' otherwise.
-        //    return true;
-        // },
-      };
+			const gameCanvas = document.getElementById("canvas");
 
-      // By default, Unity keeps WebGL canvas render target size matched with
-      // the DOM size of the canvas element (scaled by window.devicePixelRatio)
-      // Set this to false if you want to decouple this synchronization from
-      // happening inside the engine, and you would instead like to size up
-      // the canvas DOM size and WebGL render target sizes yourself.
-      // config.matchWebGLToCanvasSize = false;
+			window.droneTouchDevice = navigator.userAgentData?.mobile ||
+				/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+				(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ||
+				(navigator.maxTouchPoints > 0 && !matchMedia("(any-pointer: fine)").matches);
 
-      // If you would like all file writes inside Unity Application.persistentDataPath
-      // directory to automatically persist so that the contents are remembered when
-      // the user revisits the site the next time, uncomment the following line:
-      // config.autoSyncPersistentDataPath = true;
-      // This autosyncing is currently not the default behavior to avoid regressing
-      // existing user projects that might rely on the earlier manual
-      // JS_FileSystem_Sync() behavior, but in future Unity version, this will be
-      // expected to change.
+			// Keep press and release even when a whole gesture fits between frames.
+			function contact(event) {
+				const queue = window.droneContacts;
+				if (away || !queue || event.pointerType === "mouse") return;
+				const pressed = event.type === "pointerdown";
+				if (pressed) gameCanvas.setPointerCapture(event.pointerId);
+				const rect = gameCanvas.getBoundingClientRect();
+				queue.push({
+					id: event.pointerId, pressed,
+					released: event.type === "pointerup",
+					cancelled: event.type === "pointercancel" || event.type === "lostpointercapture",
+					x: (event.clientX - rect.left) / rect.width,
+					y: (rect.bottom - event.clientY) / rect.height
+				});
+			}
+			for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"]) {
+				gameCanvas.addEventListener(type, contact, true);
+			}
+			let away = document.hidden || !document.hasFocus();
+			let lost = away, cancelled = false;
+			function cancelContacts() {
+				cancelled = true;
+				window.dronePress = null;
+				window.droneOutside = false;
+				if (window.droneContacts) window.droneContacts.length = 0;
+			}
+			function setAway(value) {
+				if (value === away) return;
+				away = value;
+				if (away) {
+					lost = true;
+					cancelContacts();
+				}
+				// The engine may stop updating before Lua can mute the mixer.
+				const context = window._dmJSDeviceShared?.audioCtx;
+				if (context && window.droneAudioAllowed) {
+					(away ? context.suspend() : context.resume()).catch(() => {});
+				}
+			}
+			function refreshFocus() { setAway(document.hidden || !document.hasFocus()); }
+			window.addEventListener("blur", () => setAway(true));
+			window.addEventListener("pagehide", () => setAway(true));
+			window.addEventListener("focus", refreshFocus);
+			window.addEventListener("pageshow", refreshFocus);
+			document.addEventListener("visibilitychange", refreshFocus);
+			window.addEventListener("pointercancel", event => {
+				if (event.isPrimary && !window.droneContacts) cancelContacts();
+			}, true);
+			window.droneLifecycle = () => {
+				const state = away ? "away" : lost ? "lost" : cancelled ? "cancel" : "";
+				lost = cancelled = false;
+				return state;
+			};
+			window.addEventListener("orientationchange", cancelContacts);
+			let previousUnit;
 
-      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
-        // Mobile device style: fill the whole browser client area with the game canvas:
+			// Defold may report the previous mouse position on the first button event.
+			// Keep the actual press origin even if the pointer moves before the next frame.
+			window.addEventListener("pointerdown", event => {
+				if (!event.isPrimary || event.button !== 0) return;
+				const rect = gameCanvas.getBoundingClientRect();
+				window.droneOutside = event.target !== gameCanvas;
+				window.dronePress = {
+					x: (event.clientX - rect.left) / rect.width,
+					y: (rect.bottom - event.clientY) / rect.height
+				};
+			}, true);
 
-        var meta = document.createElement('meta');
-        meta.name = 'viewport';
-        meta.content = 'width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes';
-        document.getElementsByTagName('head')[0].appendChild(meta);
-        document.querySelector("#unity-container").className = "unity-mobile";
-        canvas.className = "unity-mobile";
+			// Refresh the engine's cached position for subsequent held frames.
+			gameCanvas.addEventListener("mousedown", event => {
+				if (event.button === 0) gameCanvas.dispatchEvent(new MouseEvent("mousemove", {
+					bubbles: true, clientX: event.clientX, clientY: event.clientY, buttons: event.buttons
+				}));
+			}, true);
 
-        // To lower canvas resolution on mobile devices to gain some
-        // performance, uncomment the following line:
-        // config.devicePixelRatio = 1;
+			// A drag from a letterbox bar has no canvas button event.
+			function endPointer(event) {
+				if (event.isPrimary) window.droneOutside = false;
+			}
+			window.addEventListener("pointerup", endPointer, true);
+			window.addEventListener("pointercancel", endPointer, true);
 
+			function resizeGame() {
+				const bounds = safeArea.getBoundingClientRect();
+				const unit = Math.min(bounds.width / 16, bounds.height / 9);
+				if (previousUnit !== undefined && unit !== previousUnit) cancelContacts();
+				previousUnit = unit;
+				if (!(unit > 0)) return;
 
-      } else {
-        // Desktop style: Render the game canvas in a window that can be maximized to fullscreen:
-        canvas.style.width = "960px";
-        canvas.style.height = "600px";
-      }
+				// Letterbox in CSS so the bars never receive canvas presses.
+				frame.style.width = 16 * unit + "px";
+				frame.style.height = 9 * unit + "px";
 
-      document.querySelector("#unity-loading-bar").style.display = "block";
+				// Round down in whole 16:9 blocks so GUI and world projections agree.
+				const dpr = window.devicePixelRatio;
+				const ratio = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+				const pixels = Math.max(1, Math.floor(Math.min(unit * ratio, 1280 / 16, 720 / 9)));
+				if (gameCanvas.width !== 16 * pixels) gameCanvas.width = 16 * pixels;
+				if (gameCanvas.height !== 9 * pixels) gameCanvas.height = 9 * pixels;
+			}
 
-      var script = document.createElement("script");
-      script.src = loaderUrl;
-      script.onload = () => {
-        createUnityInstance(canvas, config, (progress) => {
-          document.querySelector("#unity-progress-bar-full").style.width = 100 * progress + "%";
-              }).then((unityInstance) => {
-                document.querySelector("#unity-loading-bar").style.display = "none";
-                document.querySelector("#unity-fullscreen-button").onclick = () => {
-                  unityInstance.SetFullscreen(1);
-                };
-
-              }).catch((message) => {
-                alert(message);
-              });
-            };
-
-      document.body.appendChild(script);
-
-    </script>
-  </body>
+			// dmloader invokes this before startup and on window, orientation and DPR changes.
+			CUSTOM_PARAMETERS.full_screen_container = "#app-container";
+			CUSTOM_PARAMETERS.resize_window_callback = resizeGame;
+			if (window.ResizeObserver) new ResizeObserver(resizeGame).observe(safeArea);
+			if (location.protocol === "file:") {
+				document.body.textContent = "Serve this game over HTTP to load its archive.";
+			} else {
+				EngineLoader.load("canvas", "Drone");
+			}
+		}
+	</script>
+</body>
 </html>
